@@ -1,0 +1,8 @@
+{
+  "videos": [
+    {
+      "transcript": "data/jobs/REPLACE_WITH_JOB_ID/transcript.json",
+      "human_clips": [[62.0, 101.5], [340.0, 385.0], [910.5, 955.0]]
+    }
+  ]
+}

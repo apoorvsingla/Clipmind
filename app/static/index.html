@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipMind</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:#EEF1F6; --surface:#FFFFFF; --ink:#19222F; --muted:#5A6474; --line:#D4DAE4; --accent:#D93B6B;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#10151E; --surface:#19202C; --ink:#E6EAF1; --muted:#97A1B2; --line:#2A3342; --accent:#FF6894; color-scheme: dark; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 48px 24px 80px; }
+  h1 { font: 700 clamp(2.2rem, 5vw, 3.4rem)/1.05 "Sora", system-ui, sans-serif; margin: 0 0 12px; letter-spacing: -0.02em; }
+  .lead { color: var(--muted); max-width: 56ch; margin: 0 0 32px; }
+  .drop { display:block; border: 2px dashed var(--line); border-radius: 14px; background: var(--surface);
+          padding: 40px 24px; text-align: center; cursor: pointer; }
+  .drop:hover, .drop.over { border-color: var(--accent); }
+  .drop:focus-within { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .drop input { position:absolute; opacity:0; width:1px; height:1px; }
+  .drop strong { font-family:"Sora", system-ui, sans-serif; font-size:1.15rem; display:block; margin-bottom:4px; }
+  .drop span { color: var(--muted); font-size: .95rem; }
+  /* progress as an editing timeline with a moving playhead */
+  .timeline { margin-top: 28px; display:none; }
+  .timeline.on { display:block; }
+  .track { position:relative; height:44px; border-radius:8px; background:
+           repeating-linear-gradient(90deg, var(--line) 0 2px, transparent 2px 28px), var(--surface);
+           border:1px solid var(--line); overflow:hidden; }
+  .fill { position:absolute; inset:0 auto 0 0; width:0; background: color-mix(in srgb, var(--accent) 22%, transparent);
+          transition: width .4s ease; }
+  .head { position:absolute; top:-4px; bottom:-4px; width:3px; left:0; background:var(--accent); transition:left .4s ease; }
+  .stage { display:flex; justify-content:space-between; margin-top:8px; color:var(--muted); font-size:.95rem; }
+  .error { color: var(--accent); margin-top: 16px; }
+  .note { color: var(--muted); margin: 32px 0 0; font-size:.95rem; }
+  .clips { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 24px; margin-top: 20px; }
+  .clip { background: var(--surface); border:1px solid var(--line); border-radius: 12px; overflow:hidden; display:flex; flex-direction:column; }
+  .clip video { width:100%; aspect-ratio: 9/16; background:#000; display:block; }
+  .clip div { padding: 12px 14px 16px; display:flex; flex-direction:column; gap:6px; flex:1; }
+  .clip h3 { margin:0; font: 600 1rem/1.3 "Sora", system-ui, sans-serif; }
+  .clip p { margin:0; color: var(--muted); font-size: .9rem; }
+  .clip a { margin-top:auto; color: var(--accent); font-weight: 600; text-decoration: none; }
+  .clip a:hover { text-decoration: underline; }
+  @media (prefers-reduced-motion: reduce) { .fill, .head { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Long video in,<br>shorts out.</h1>
+  <p class="lead">Upload a talk, podcast or vlog. ClipMind transcribes it, finds the moments worth sharing and turns each one into a vertical short with captions.</p>
+
+  <label class="drop" id="drop">
+    <input type="file" id="file" accept="video/*">
+    <strong>Choose a video or drop it here</strong>
+    <span>MP4, MOV, MKV or WebM. Everything runs on your computer.</span>
+  </label>
+
+  <section class="timeline" id="timeline" aria-live="polite">
+    <div class="track"><div class="fill" id="fill"></div><div class="head" id="head"></div></div>
+    <div class="stage"><span id="stage">Uploading</span><span id="pct">0%</span></div>
+  </section>
+  <p class="error" id="error" hidden></p>
+
+  <p class="note" id="note" hidden></p>
+  <section class="clips" id="clips"></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+function setProgress(stage, frac) {
+  const pct = Math.round(frac * 100);
+  $("fill").style.width = pct + "%";
+  $("head").style.left = `calc(${pct}% - 3px)`;
+  $("stage").textContent = stage;
+  $("pct").textContent = pct + "%";
+}
+
+function showError(msg) { $("error").textContent = msg; $("error").hidden = false; }
+
+function upload(file) {
+  $("error").hidden = true; $("note").hidden = true; $("clips").innerHTML = "";
+  $("timeline").classList.add("on");
+  const form = new FormData();
+  form.append("file", file);
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/api/jobs");
+  xhr.upload.onprogress = e => e.lengthComputable && setProgress("Uploading", e.loaded / e.total);
+  xhr.onload = () => {
+    const data = JSON.parse(xhr.responseText || "{}");
+    if (xhr.status !== 200) return showError(data.detail || "Upload failed. Check that the server is running.");
+    poll(data.id);
+  };
+  xhr.onerror = () => showError("Couldn’t reach the server. Start it with run.bat and reload this page.");
+  xhr.send(form);
+}
+
+async function poll(id) {
+  try {
+    const res = await fetch(`/api/jobs/${id}`);
+    const job = await res.json();
+    if (!res.ok) return showError(job.detail);
+    if (job.status === "error") return showError("Processing stopped: " + job.error);
+    setProgress(job.stage, job.progress);
+    if (job.status === "done") return showClips(id, job.result);
+  } catch { /* server busy; try again */ }
+  setTimeout(() => poll(id), 1500);
+}
+
+function showClips(id, result) {
+  const how = result.method === "gemini" ? "Moments picked by Gemini" : "Moments picked by the built-in scorer";
+  $("note").textContent = `${result.clips.length} shorts in ${result.seconds_taken}s. ${how}. ${result.note || ""}`;
+  $("note").hidden = false;
+  if (!result.clips.length) return showError("No speech was found, so no shorts were made. Try a video where someone talks.");
+  for (const c of result.clips) {
+    const url = `/files/${id}/${c.file}`;
+    const el = document.createElement("article");
+    el.className = "clip";
+    el.innerHTML = `<video controls preload="metadata" src="${url}"></video>
+      <div><h3></h3><p class="when">${fmt(c.start)}–${fmt(c.end)}, ${c.duration}s</p><p class="why"></p>
+      <a href="${url}" download>Download</a></div>`;
+    el.querySelector("h3").textContent = c.title;      // textContent: never inject model output as HTML
+    el.querySelector(".why").textContent = c.reason;
+    $("clips").appendChild(el);
+  }
+}
+
+$("file").addEventListener("change", e => e.target.files[0] && upload(e.target.files[0]));
+const drop = $("drop");
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => {
+  e.preventDefault(); drop.classList.remove("over");
+  if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]);
+});
+</script>
+</body>
+</html>
